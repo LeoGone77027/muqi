@@ -301,6 +301,8 @@
   function useRankingReference(event) {
     const entry = event.detail;
     if (!entry || typeof entry.title !== "string" || !entry.title.trim()) return;
+    // Always enter the idea form first, then write the carried fields after reset.
+    // This keeps the transfer visible even when the detail dialog is closed by the browser.
     startIdea();
     setIdeaFields({
       genre: typeof entry.genre === "string" ? entry.genre.slice(0, 72) : "",
@@ -320,6 +322,10 @@
       }
     } catch {}
     byId("idea-reference").hidden = false;
+    // Re-assert the target view after the dialog transition and focus the first carried field.
+    showView("ideas");
+    byId("idea-genre").focus({ preventScroll: true });
+    toast("题材和剧情概述已自动填入创作设定");
   }
 
   function submitIdea(event) {
