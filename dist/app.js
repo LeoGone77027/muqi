@@ -5,6 +5,7 @@
   const { stages, generate, assess } = window.DramaWriting;
   const byId = (id) => document.getElementById(id);
   const storeKey = "muqi-short-drama-projects-v1";
+  const ideaHistoryKey = "muqi-idea-cursors-v1";
   const defaultCount = 12;
   const scriptStage = stages.length - 1;
   const views = {
@@ -45,11 +46,15 @@
   const uploadText = byId("upload-text");
   const uploadStatus = byId("upload-status");
   const reviewAI = byId("analysis-ai");
+  const analysisMarket = byId("analysis-market");
+  const analysisMarkets = new Map();
+  const editorTools = window.DramaEditorTools;
   let canSave = true;
   let state = readStorage();
   let currentView = "topics";
   let filterIndex = 0;
   let angleIndex = 0;
+  const ideaCursors = new Map();
   let editingId = null;
   let toastTimer;
   let analysisSource = state.activeId ? "project" : "upload";
@@ -254,13 +259,24 @@
   }
 
   function fillInspiration(topic) {
-    setIdeaFields(inspiration(topic, angles[angleIndex]));
-    toast("灵感已填入项目设定");
+    const angle = angles[angleIndex];
+    const key = `${topic.id}/${angleIndex}`;
+    let savedCursor;
+    try { savedCursor = Number(window.localStorage.getItem(`${ideaHistoryKey}/${key}`)); } catch {}
+    const cursor = Math.max(ideaCursors.get(key) ?? 0, Number.isSafeInteger(savedCursor) && savedCursor > 0 ? savedCursor : 0);
+    const next = cursor === Number.MAX_SAFE_INTEGER ? 0 : cursor + 1;
+    ideaCursors.set(key, next);
+    try { window.localStorage.setItem(`${ideaHistoryKey}/${key}`, String(next)); } catch {}
+    const idea = window.DramaIdeaVariants?.create(topic, angle, cursor) ?? inspiration(topic, angle);
+    byId("idea-reference").hidden = true;
+    setIdeaFields(idea);
+    toast("新灵感已填入项目设定");
   }
 
   function startIdea(topic) {
     editingId = null;
     ideaForm.reset();
+    byId("idea-reference").hidden = true;
     setButtonText(ideaSubmit, "创建项目");
     ideaTopic.value = topic?.id ?? topics[0]?.id ?? "";
     angleIndex = 0;
@@ -275,10 +291,35 @@
     const project = activeProject();
     if (!project) return;
     editingId = project.id;
+    byId("idea-reference").hidden = true;
     setIdeaFields(project);
     setButtonText(ideaSubmit, "保存设定");
     showView("ideas");
     byId("idea-title").focus({ preventScroll: true });
+  }
+
+  function useRankingReference(event) {
+    const entry = event.detail;
+    if (!entry || typeof entry.title !== "string" || !entry.title.trim()) return;
+    startIdea();
+    setIdeaFields({
+      genre: typeof entry.genre === "string" ? entry.genre.slice(0, 72) : "",
+      hook: typeof entry.hook === "string" ? entry.hook.slice(0, 2000) : "",
+      audience: typeof entry.audience === "string" ? entry.audience.slice(0, 100) : "",
+      format: typeof entry.format === "string" ? entry.format.slice(0, 72) : "",
+    });
+    byId("idea-reference-title").textContent = `参考《${entry.title.slice(0, 160)}》· 请填写新剧名`;
+    const link = byId("idea-reference-link");
+    link.hidden = true;
+    link.removeAttribute("href");
+    try {
+      const url = new URL(entry.sourceUrl);
+      if (url.protocol === "https:" && !url.username && !url.password) {
+        link.href = url.href;
+        link.hidden = false;
+      }
+    } catch {}
+    byId("idea-reference").hidden = false;
   }
 
   function submitIdea(event) {
@@ -411,6 +452,11 @@
     const generateLabel = hasText ? "重新生成草稿" : "生成草稿";
     if (stageGenerate.textContent.trim() !== generateLabel) setButtonText(stageGenerate, generateLabel);
     stageCopy.disabled = !hasText;
+    const polish = byId("stage-polish");
+    if (polish) {
+      polish.hidden = project.stageIndex !== scriptStage;
+      polish.disabled = !hasText;
+    }
     const provider = window.DramaProviders.active();
     stageAI.title = provider
       ? `将项目设定和相关草稿发送至「${provider.name}」的 ${provider.model}`
@@ -460,13 +506,25 @@
     renderStage(project);
   }
 
-  function assessActive(project) {
+  function assessActive(project, market) {
     const scripts = { ...project.episodeDrafts, 1: project.stages[scriptStage] };
     const selectedEpisode = [project.episodeNumber, ...Object.keys(scripts).map(Number)]
       .find((episode) => scripts[episode]?.trim());
     const stageTexts = project.stages.slice();
     stageTexts[scriptStage] = scripts[selectedEpisode] ?? "";
-    return { ...assess({ ...project, stages: stageTexts }), episode: selectedEpisode };
+    const scriptReview = window.DramaScriptReview;
+    const report = scriptReview.screenplayCues(stageTexts[scriptStage])
+      ? scriptReview.assess(stageTexts[scriptStage])
+      : assess({ ...project, stages: stageTexts });
+    return { ...editorTools.marketReport(report, market), episode: selectedEpisode };
+  }
+
+  function analysisMarketKey() {
+    return analysisSource === "upload" ? "upload" : activeProject()?.id ?? "unselected";
+  }
+
+  function currentMarket() {
+    return analysisMarkets.get(analysisMarketKey()) ?? "";
   }
 
   function renderAnalysis() {
@@ -476,16 +534,20 @@
       control.setAttribute("aria-pressed", String(selected));
     }
     const isUpload = analysisSource === "upload";
+    const market = currentMarket();
+    const profile = editorTools.profile(market);
+    analysisMarket.value = market;
+    byId("analysis-market-help").textContent = profile?.focus ?? "选择国内剧或海外剧后开始分析。";
     const material = analysisMaterial();
     byId("upload-panel").hidden = !isUpload;
-    byId("analysis-empty").hidden = isUpload || Boolean(material);
+    byId("analysis-empty").hidden = isUpload || Boolean(activeProject());
     byId("analysis-result").hidden = !material;
     if (!material) return;
 
     const { report, title, basis } = material;
     byId("analysis-title").textContent = title;
     byId("analysis-back").hidden = isUpload;
-    byId("analysis-title").parentElement.querySelector("p").textContent = `规则评分 · 满分 100 · ${basis}`;
+    byId("analysis-title").parentElement.querySelector("p").textContent = `${profile.label} · 规则评分 · 满分 100 · ${basis}`;
     byId("analysis-score").textContent = report.score;
     byId("analysis-level").textContent = report.level;
     byId("analysis-dimensions").replaceChildren(...report.dimensions.map((dimension) => {
@@ -510,16 +572,25 @@
   }
 
   function analysisMaterial() {
-    if (analysisSource === "upload") return imported;
+    const market = currentMarket();
+    if (!editorTools.profile(market)) return null;
+    if (analysisSource === "upload") {
+      if (!imported) return null;
+      if (imported.market !== market) {
+        const base = window.DramaScriptReview.assess(imported.text);
+        imported = { ...imported, market, report: editorTools.marketReport(base, market) };
+      }
+      return imported;
+    }
     const project = activeProject();
     if (!project) return null;
-    const report = assessActive(project);
+    const report = assessActive(project, market);
     const text = report.episode === 1 ? project.stages[scriptStage] : (project.episodeDrafts[report.episode] ?? "");
     const context = [project.genre, project.format, project.audience, project.hook]
       .filter(Boolean).concat(project.stages.slice(0, 3).map((value) => value.trim().slice(0, 1200)).filter(Boolean))
       .join("\n");
     return {
-      id: project.id, mode: "project", title: project.title, text, context, report,
+      id: project.id, mode: "project", title: project.title, text, context, report, market,
       basis: report.episode ? `正文第 ${report.episode} 集` : "正文待编写",
     };
   }
@@ -527,7 +598,7 @@
   function sameMaterial(first, second) {
     return first && second && first.mode === second.mode && first.id === second.id
       && first.title === second.title && first.text === second.text && first.context === second.context
-      && first.basis === second.basis;
+      && first.basis === second.basis && first.market === second.market;
   }
 
   function setAnalysisSource(source) {
@@ -541,7 +612,7 @@
     renderAnalysis();
   }
 
-  function evaluateUpload() {
+  function evaluateUpload(focusMarket = false) {
     const text = uploadText.value.trim();
     if (!text) {
       uploadStatus.textContent = "请先选择文件或粘贴剧本正文。";
@@ -553,9 +624,10 @@
     }
     imported = {
       mode: "upload", title: uploadName.value.trim() || "未命名剧本",
-      text, context: "", basis: "上传或粘贴的正文", report: window.DramaScriptReview.assess(text),
+      text, context: "", basis: "上传或粘贴的正文",
     };
     if (currentView === "analysis" && analysisSource === "upload") renderAnalysis();
+    if (!currentMarket() && focusMarket) analysisMarket.focus();
   }
 
   async function readScriptFile() {
@@ -598,7 +670,7 @@
     byId("analysis-ai-status").textContent = result?.status ?? "";
     byId("analysis-ai-result").hidden = !result?.text;
     byId("analysis-ai-content").textContent = result?.text ?? "";
-    reviewAI.disabled = !material.text;
+    reviewAI.disabled = !material.text || !material.market;
     setButtonText(reviewAI, result?.busy ? "取消 AI 分析" : "运行 AI 分析");
   }
 
@@ -715,7 +787,9 @@
     }
 
     const message = copied ? `${label}已复制` : `${label}已选中，可手动复制`;
-    if (container === methodDialog || methodDialog.contains(container)) {
+    if (container.id === "dialogue-dialog") {
+      byId("dialogue-status").textContent = message;
+    } else if (container === methodDialog || methodDialog.contains(container)) {
       let status = container.querySelector(".copy-status");
       if (!status) {
         status = node("p", "muted-text copy-status");
@@ -814,19 +888,24 @@
       const text = index === scriptStage ? scriptTexts.join(separator) : project.stages[index].trim();
       return `## ${title}${separator}${text || "（待编写）"}`;
     });
-    const report = assessActive(project);
-    const dimensions = report.dimensions
-      .map(({ name, score, max, detail }) => `- **${name}** ${score}/${max} · ${detail}`)
-      .join("\n");
-    const strengths = report.strengths.map((item) => `- ${item}`).join("\n");
-    const suggestions = report.suggestions.map((item) => `- ${item}`).join("\n");
-    const assessment = [
-      "## 爆款潜力分析",
-      `编辑评分 **${report.score}/100** · ${report.level}${report.episode ? ` · 正文第 ${report.episode} 集` : ""}`,
-      dimensions,
-    ];
-    if (strengths) assessment.push(`### 可保留的亮点${separator}${strengths}`);
-    if (suggestions) assessment.push(`### 修改建议${separator}${suggestions}`);
+    const assessment = [];
+    const market = analysisMarkets.get(project.id);
+    const profile = editorTools.profile(market);
+    if (profile) {
+      const report = assessActive(project, market);
+      const dimensions = report.dimensions
+        .map(({ name, score, max, detail }) => `- **${name}** ${score}/${max} · ${detail}`)
+        .join("\n");
+      const strengths = report.strengths.map((item) => `- ${item}`).join("\n");
+      const suggestions = report.suggestions.map((item) => `- ${item}`).join("\n");
+      assessment.push(
+        "## 爆款潜力分析",
+        `${profile.label} · 编辑评分 **${report.score}/100** · ${report.level}${report.episode ? ` · 正文第 ${report.episode} 集` : ""}`,
+        dimensions,
+      );
+      if (strengths) assessment.push(`### 可保留的亮点${separator}${strengths}`);
+      if (suggestions) assessment.push(`### 修改建议${separator}${suggestions}`);
+    }
     const markdown = [`# ${project.title}`, metadata, "## 一句话故事", project.hook, ...sections, ...assessment]
       .join(separator) + "\n";
     const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
@@ -909,6 +988,7 @@
     copyText(prompt, "AI 提示词", editor.closest(".editor"));
   });
   configureTrendPrompt(byId("trend-form"));
+  document.addEventListener("drama-use-ranking", useRankingReference);
   byId("stage-next").addEventListener("click", () => {
     const project = activeProject();
     if (!project) return;
@@ -927,7 +1007,7 @@
   uploadText.addEventListener("input", resetUploadReport);
   byId("upload-form").addEventListener("submit", (event) => {
     event.preventDefault();
-    evaluateUpload();
+    evaluateUpload(true);
   });
   byId("upload-clear").addEventListener("click", () => {
     byId("upload-form").reset();
@@ -936,7 +1016,38 @@
   });
   reviewAI.addEventListener("click", runAIReview);
   byId("analysis-ai-copy").addEventListener("click", () => {
-    if (reviewRequest?.text) copyText(reviewRequest.text, "AI 分析", reviewAI.closest(".ai-review"));
+    if (reviewRequest?.text && sameMaterial(analysisMaterial(), reviewRequest.material)) {
+      copyText(reviewRequest.text, "AI 分析", reviewAI.closest(".ai-review"));
+    }
+  });
+  analysisMarket.addEventListener("change", () => {
+    analysisMarkets.set(analysisMarketKey(), analysisMarket.value);
+    if (reviewRequest?.busy) reviewRequest.controller.abort();
+    reviewRequest = null;
+    renderAnalysis();
+  });
+  editorTools.bindDialogueEditor({
+    snapshot: () => {
+      const project = activeProject();
+      if (!project || project.stageIndex !== scriptStage || !editor.value.trim()) return null;
+      const original = editor.value;
+      const start = editor.selectionStart;
+      const end = editor.selectionEnd;
+      const source = original.slice(start, end);
+      const selected = source.trim() ? { start, end } : null;
+      return { project, episode: project.episodeNumber, original, selected, source: selected ? source : original };
+    },
+    apply: ({ project: captured, episode, original, selected }, text) => {
+      const project = activeProject();
+      if (!project || currentView !== "studio" || project.id !== captured.id || project.stageIndex !== scriptStage
+        || project.episodeNumber !== episode || getCurrentText(project) !== original || editor.value !== original) return false;
+      editor.value = selected ? original.slice(0, selected.start) + text + original.slice(selected.end) : text;
+      storeCurrentText(project, editor.value);
+      renderStageTabs(project);
+      toast("已应用台词修改");
+      return true;
+    },
+    copyText, setButtonText,
   });
   document.addEventListener("drama-provider-change", () => {
     const project = activeProject();

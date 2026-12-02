@@ -8,13 +8,16 @@
   <title>幕起 · AI 短剧工作台</title>
   <link rel="stylesheet" href="style.css">
   <script src="topics.js" defer></script>
+  <script src="idea-variants.js" defer></script>
   <script src="writing.js" defer></script>
   <script src="prompts.js" defer></script>
   <script src="providers.js" defer></script>
   <script src="script-import.js" defer></script>
   <script src="script-review.js" defer></script>
   <script src="ranking-api.js" defer></script>
+  <script src="ranking-insights.js" defer></script>
   <script src="ranking.js" defer></script>
+  <script src="editor-tools.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -101,7 +104,15 @@
               <button id="ranking-refresh" type="button" class="btn btn-subtle"><svg class="icon"><use href="#i-refresh"/></svg>立即刷新</button>
             </div>
           </div>
-          <div class="panel ranking-board">
+          <div class="ranking-view-bar">
+            <div class="filters ranking-views" aria-label="榜单视图">
+              <button class="filter is-active" type="button" data-ranking-view="discover" aria-pressed="true">发现爆款</button>
+              <button class="filter" type="button" data-ranking-view="signals" aria-pressed="false">每周风向标</button>
+              <button class="filter" type="button" data-ranking-view="brief" aria-pressed="false">每周简报</button>
+            </div>
+            <span id="ranking-view-updated" class="ranking-view-time" role="status"></span>
+          </div>
+          <div id="ranking-discover" class="panel ranking-board">
             <div id="ranking-platforms" class="ranking-platforms" aria-label="榜单平台"></div>
             <div class="ranking-controls">
               <div class="rank-period-group">
@@ -133,6 +144,8 @@
               <ol id="ranking-list" class="ranking-list" aria-label="短剧排名"></ol>
             </div>
           </div>
+          <section id="ranking-signals" class="ranking-weekly" aria-label="每周风向标" hidden></section>
+          <section id="ranking-brief" class="ranking-weekly" aria-label="每周简报" hidden></section>
         </section>
 
         <section data-panel="ideas" class="inner-panel" aria-labelledby="ideas-title" hidden>
@@ -149,6 +162,7 @@
             </section>
             <form id="idea-form" class="panel project-form" aria-labelledby="idea-form-title">
               <h2 id="idea-form-title">项目设定</h2>
+              <div id="idea-reference" class="idea-reference" hidden><span id="idea-reference-title"></span><a id="idea-reference-link" target="_blank" rel="noopener noreferrer" hidden>查看来源</a></div>
               <div class="form-fields">
                 <label class="field wide">剧名<input id="idea-title" placeholder="例如《零点末班车》" required maxlength="90"></label>
                 <label class="field">题材<input id="idea-genre" placeholder="例如规则怪谈" maxlength="72"></label>
@@ -181,6 +195,7 @@
               <div class="editor-toolbar">
                 <button id="stage-ai" type="button" class="btn btn-accent"><svg class="icon"><use href="#i-spark"/></svg>用 AI 生成</button>
                 <button id="stage-generate" type="button" class="btn btn-outline" title="使用本地规则生成可编辑草稿"><svg class="icon"><use href="#i-spark"/></svg>生成草稿</button>
+                <button id="stage-polish" type="button" class="btn btn-outline" hidden><svg class="icon"><use href="#i-write"/></svg>台词优化与去 AI 味</button>
                 <button id="stage-copy" type="button" class="btn btn-subtle"><svg class="icon"><use href="#i-copy"/></svg>复制</button>
                 <button id="stage-prompt" type="button" class="btn btn-subtle" title="复制项目背景和当前阶段的提示词，供外部 AI 使用"><svg class="icon"><use href="#i-copy"/></svg>复制 AI 提示词</button>
               </div>
@@ -193,6 +208,10 @@
 
         <section data-panel="analysis" class="inner-panel" aria-labelledby="potential-title" hidden>
           <div class="inner-heading"><h1 id="potential-title">爆款潜力分析</h1><p>评估项目草稿或自己的剧本，从开场、冲突和追更钩子入手改稿。</p></div>
+          <div class="analysis-market-controls">
+            <label class="field">发行市场<select id="analysis-market"><option value="">请选择分析市场</option><option value="domestic">国内剧</option><option value="overseas">海外剧</option></select></label>
+            <p id="analysis-market-help" class="muted-text">选择国内剧或海外剧后开始分析。</p>
+          </div>
           <div class="filters analysis-sources" aria-label="分析材料">
             <button type="button" class="filter is-active" data-analysis-source="project" aria-pressed="true">当前项目</button>
             <button type="button" class="filter" data-analysis-source="upload" aria-pressed="false">上传剧本</button>
@@ -232,6 +251,36 @@
       </div>
     </main>
   </div>
+
+  <dialog id="ranking-detail" class="ranking-detail-dialog" aria-labelledby="ranking-detail-title">
+    <div class="dialog-header">
+      <h2 id="ranking-detail-title">短剧详情</h2>
+      <button type="button" class="icon-button" data-ranking-detail-close aria-label="关闭短剧详情"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div id="ranking-detail-body"></div>
+  </dialog>
+
+  <dialog id="dialogue-dialog" class="dialogue-dialog" aria-labelledby="dialogue-title">
+    <div class="dialog-header">
+      <div><h2 id="dialogue-title">台词优化与去 AI 味</h2><p id="dialogue-scope" class="muted-text"></p></div>
+      <button id="dialogue-close" type="button" class="icon-button" aria-label="关闭台词优化"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="dialogue-options">
+      <label class="field">处理方式<select id="dialogue-mode"><option value="both">同时处理</option><option value="polish">台词优化</option><option value="humanize">去 AI 味</option></select></label>
+      <p id="dialogue-provider" class="muted-text"></p>
+    </div>
+    <div class="dialogue-columns">
+      <label class="field">原文<textarea id="dialogue-source" rows="10" readonly spellcheck="false"></textarea></label>
+      <label class="field">优化稿<textarea id="dialogue-result" rows="10" spellcheck="false" placeholder="生成后可在此修改，确认后应用到草稿。"></textarea></label>
+    </div>
+    <p id="dialogue-status" class="provider-status" role="status"></p>
+    <div class="provider-actions dialogue-actions">
+      <button id="dialogue-copy-prompt" type="button" class="btn btn-subtle">复制 AI 提示词</button>
+      <button id="dialogue-copy" type="button" class="btn btn-subtle">复制结果</button>
+      <button id="dialogue-generate" type="button" class="btn btn-outline"><svg class="icon"><use href="#i-spark"/></svg>用 AI 优化</button>
+      <button id="dialogue-apply" type="button" class="btn btn-accent">应用到草稿</button>
+    </div>
+  </dialog>
 
   <dialog id="ranking-settings" class="ranking-settings" aria-labelledby="ranking-settings-title">
     <div class="dialog-header">

@@ -1,3 +1,5 @@
+import { serveRankingFeed } from "./ranking-feed.mjs";
+
 const MAX_REQUEST_BYTES = 480 * 1024;
 const MAX_RESPONSE_BYTES = 1536 * 1024;
 const MAX_PROMPT_LENGTH = 120_000;
@@ -221,6 +223,7 @@ export function makeWorker(assets) {
     fetch(request) {
       const url = new URL(request.url);
       if (url.pathname === "/api/complete") return complete(request, url.origin);
+      if (url.pathname === "/api/ranking-feed") return serveRankingFeed(request, url.searchParams);
       return assetResponse(request, url.pathname === "/" ? "/index.html" : url.pathname, assets);
     },
   };

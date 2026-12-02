@@ -44,7 +44,13 @@ assert(config.project_id && !config.static, "The Site must use a Worker hosting 
 const assets = Object.create(null);
 await collectAssets(dist, "", assets);
 assert(assets["/index.html"], "The site entry page is missing.");
-const worker = await readFile(new URL("./index.mjs", import.meta.url), "utf8");
+const [workerSource, rankingFeed] = await Promise.all([
+  readFile(new URL("./index.mjs", import.meta.url), "utf8"),
+  readFile(new URL("./ranking-feed.mjs", import.meta.url), "utf8"),
+]);
+const bundledImport = 'import { serveRankingFeed } from "./ranking-feed.mjs";';
+assert(workerSource.includes(bundledImport), "Ranking feed import must be embedded in the Worker.");
+const worker = workerSource.replace(bundledImport, () => rankingFeed);
 const bundle = `${worker}\nexport default makeWorker(${JSON.stringify(assets)});\n`;
 const moduleUrl = `data:text/javascript;base64,${Buffer.from(bundle).toString("base64")}`;
 const { default: build } = await import(moduleUrl);

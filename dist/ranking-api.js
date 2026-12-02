@@ -28,7 +28,8 @@
   const fields = [
     "id", "rank", "title", "originalTitle", "platform", "metricValue", "metricLabel",
     "metricUnit", "tags", "coverUrl", "sourceUrl", "summary", "updatedAt", "sourceName",
-    "feedSourceUrl", "region", "period", "start", "end",
+    "feedSourceUrl", "region", "period", "start", "end", "episodeCount", "era",
+    "audience", "format", "releaseDate", "likes", "favorites", "rating",
   ];
   const arrayPaths = [
     "items", "rankings", "list", "rows", "records", "results", "data", "result",
@@ -261,6 +262,11 @@
     return trim(value, 110) || null;
   }
 
+  function normalizedEpisodeCount(value) {
+    const count = typeof value === "string" ? Number(value.trim().match(/^(\d+)\s*集?$/)?.[1]) : value;
+    return Number.isSafeInteger(count) && count > 0 ? count : null;
+  }
+
   function platformId(value) {
     if (typeof value !== "string") return null;
     const normalized = value.toLowerCase().replace(/[\s_-]|短剧|热榜|榜/g, "");
@@ -287,12 +293,20 @@
     const sourceUrl = displayUrl(fieldValue(row, config, "sourceUrl", ["sourceUrl", "detailUrl", "workUrl", "url", "link", "source.url"]));
     const coverUrl = displayUrl(fieldValue(row, config, "coverUrl", ["cover.url", "coverUrl", "posterUrl", "cover", "imageUrl", "poster", "image", "thumbnail"]));
     const summary = trim(fieldValue(row, config, "summary", ["summary", "description", "synopsis", "intro"]), 1100);
+    const episodeCount = normalizedEpisodeCount(fieldValue(row, config, "episodeCount", ["episodeCount", "episodeTotal", "totalEpisodes", "episodes.total", "episodes", "集数"]));
+    const era = trim(fieldValue(row, config, "era", ["era", "storyEra", "settingEra", "年代"]), 60);
+    const audience = trim(fieldValue(row, config, "audience", ["audience", "targetAudience", "audienceGroup", "受众"]), 60);
+    const format = trim(fieldValue(row, config, "format", ["format", "dramaFormat", "seriesFormat", "形式"]), 60);
+    const releaseDate = updateTime(fieldValue(row, config, "releaseDate", ["releaseDate", "releasedAt", "premiereDate", "上线时间"]));
+    const likes = normalizedMetric(fieldValue(row, config, "likes", ["likes", "likeCount", "stats.likes"]));
+    const favorites = normalizedMetric(fieldValue(row, config, "favorites", ["favorites", "favoriteCount", "stats.favorites"]));
+    const rating = normalizedMetric(fieldValue(row, config, "rating", ["rating", "ratingScore", "stats.rating"]));
     const distinctId = fieldValue(row, config, "id", ["id", "dramaId", "workId", "seriesId"]);
     const providerId = typeof distinctId === "number" && Number.isFinite(distinctId) ? String(distinctId) : trim(distinctId, 150);
     const id = `${platformId(platform) || query.platform}:${providerId || originalTitle || title}`;
     return {
       id, rank, title, originalTitle, platform, metricValue: normalizedMetric(metric.value), metricLabel,
-      metricUnit, tags, coverUrl, sourceUrl, summary,
+      metricUnit, tags, coverUrl, sourceUrl, summary, episodeCount, era, audience, format, releaseDate, likes, favorites, rating,
     };
   }
 
