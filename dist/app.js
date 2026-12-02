@@ -36,8 +36,14 @@
   const ideaForm = byId("idea-form");
   const ideaSubmit = ideaForm.querySelector("[type=submit]");
   const stageGenerate = byId("stage-generate");
+  const stageAI = byId("stage-ai");
   const stageCopy = byId("stage-copy");
   const methodDialog = byId("method-dialog");
+  const scriptFile = byId("script-file");
+  const uploadName = byId("upload-name");
+  const uploadText = byId("upload-text");
+  const uploadStatus = byId("upload-status");
+  const reviewAI = byId("analysis-ai");
   let canSave = true;
   let state = readStorage();
   let currentView = "topics";
@@ -45,6 +51,11 @@
   let angleIndex = 0;
   let editingId = null;
   let toastTimer;
+  let analysisSource = state.activeId ? "project" : "upload";
+  let imported = null;
+  let fileReadId = 0;
+  let draftRequest = null;
+  let reviewRequest = null;
 
   function node(tag, className, content) {
     const element = document.createElement(tag);
@@ -144,6 +155,7 @@
   function showView(view) {
     if (!Object.hasOwn(views, view)) return;
     const previousView = currentView;
+    if (previousView === "studio" && view !== "studio") draftRequest?.abort();
     const focusLeavesPanel = document.activeElement?.closest("[data-panel]")?.dataset.panel === previousView;
     currentView = view;
     for (const panel of panels) {
@@ -397,6 +409,10 @@
     const generateLabel = hasText ? "重新生成草稿" : "生成草稿";
     if (stageGenerate.textContent.trim() !== generateLabel) setButtonText(stageGenerate, generateLabel);
     stageCopy.disabled = !hasText;
+    const provider = window.DramaProviders.active();
+    stageAI.title = provider
+      ? `将项目设定和相关草稿发送至「${provider.name}」的 ${provider.model}`
+      : "配置模型服务后，使用当前项目资料生成草稿";
   }
 
   function renderStage(project) {
@@ -421,6 +437,7 @@
   }
 
   function selectStage(project, index, refocusStage = false) {
+    if (index !== project.stageIndex) draftRequest?.abort();
     project.stageIndex = index;
     saveStorage();
     renderStageTabs(project, refocusStage);
@@ -451,15 +468,22 @@
   }
 
   function renderAnalysis() {
-    const project = activeProject();
-    byId("analysis-empty").hidden = Boolean(project);
-    byId("analysis-result").hidden = !project;
-    if (!project) return;
+    for (const control of document.querySelectorAll("[data-analysis-source]")) {
+      const selected = control.dataset.analysisSource === analysisSource;
+      control.classList.toggle("is-active", selected);
+      control.setAttribute("aria-pressed", String(selected));
+    }
+    const isUpload = analysisSource === "upload";
+    const material = analysisMaterial();
+    byId("upload-panel").hidden = !isUpload;
+    byId("analysis-empty").hidden = isUpload || Boolean(material);
+    byId("analysis-result").hidden = !material;
+    if (!material) return;
 
-    const report = assessActive(project);
-    byId("analysis-title").textContent = project.title;
-    const basis = report.episode ? `正文第 ${report.episode} 集` : "正文待编写";
-    byId("analysis-title").parentElement.querySelector("p").textContent = `编辑评估 · 满分 100 · ${basis}`;
+    const { report, title, basis } = material;
+    byId("analysis-title").textContent = title;
+    byId("analysis-back").hidden = isUpload;
+    byId("analysis-title").parentElement.querySelector("p").textContent = `规则评分 · 满分 100 · ${basis}`;
     byId("analysis-score").textContent = report.score;
     byId("analysis-level").textContent = report.level;
     byId("analysis-dimensions").replaceChildren(...report.dimensions.map((dimension) => {
@@ -480,6 +504,181 @@
       : ["积累更多草稿后可识别亮点。"]
     ).map((text) => node("li", "", text)));
     byId("analysis-suggestions").replaceChildren(...report.suggestions.map((text) => node("li", "", text)));
+    renderAIReview(material);
+  }
+
+  function analysisMaterial() {
+    if (analysisSource === "upload") return imported;
+    const project = activeProject();
+    if (!project) return null;
+    const report = assessActive(project);
+    const text = report.episode === 1 ? project.stages[scriptStage] : (project.episodeDrafts[report.episode] ?? "");
+    const context = [project.genre, project.format, project.audience, project.hook]
+      .filter(Boolean).concat(project.stages.slice(0, 3).map((value) => value.trim().slice(0, 1200)).filter(Boolean))
+      .join("\n");
+    return {
+      id: project.id, mode: "project", title: project.title, text, context, report,
+      basis: report.episode ? `正文第 ${report.episode} 集` : "正文待编写",
+    };
+  }
+
+  function sameMaterial(first, second) {
+    return first && second && first.mode === second.mode && first.id === second.id
+      && first.title === second.title && first.text === second.text && first.context === second.context
+      && first.basis === second.basis;
+  }
+
+  function setAnalysisSource(source) {
+    if (source !== analysisSource) {
+      analysisSource = source;
+      if (reviewRequest?.busy) {
+        reviewRequest.controller.abort();
+        reviewRequest = null;
+      }
+    }
+    renderAnalysis();
+  }
+
+  function evaluateUpload() {
+    const text = uploadText.value.trim();
+    if (!text) {
+      uploadStatus.textContent = "请先选择文件或粘贴剧本正文。";
+      return;
+    }
+    if (text.length > 300000) {
+      uploadStatus.textContent = "正文超过 30 万字，请拆成数份后分析。";
+      return;
+    }
+    imported = {
+      mode: "upload", title: uploadName.value.trim() || "未命名剧本",
+      text, context: "", basis: "上传或粘贴的正文", report: window.DramaScriptReview.assess(text),
+    };
+    if (currentView === "analysis" && analysisSource === "upload") renderAnalysis();
+  }
+
+  async function readScriptFile() {
+    const file = scriptFile.files?.[0];
+    if (!file) return;
+    const requestId = ++fileReadId;
+    uploadStatus.textContent = "正在读取剧本…";
+    try {
+      const { title, text, format } = await window.DramaImport.read(file);
+      if (requestId !== fileReadId) return;
+      uploadName.value = title.slice(0, 160);
+      uploadText.value = text;
+      uploadStatus.textContent = `已读取 ${format} · ${text.length.toLocaleString("zh-CN")} 字符`;
+      evaluateUpload();
+    } catch (error) {
+      if (requestId === fileReadId) uploadStatus.textContent = error.message || "无法读取这个剧本。";
+    } finally {
+      if (requestId === fileReadId) scriptFile.value = "";
+    }
+  }
+
+  function resetUploadReport() {
+    fileReadId += 1;
+    scriptFile.value = "";
+    imported = null;
+    uploadStatus.textContent = "";
+    if (reviewRequest?.material.mode === "upload" && reviewRequest.busy) {
+      reviewRequest.controller.abort();
+      reviewRequest = null;
+    }
+    renderAnalysis();
+  }
+
+  function renderAIReview(material) {
+    const provider = window.DramaProviders.active();
+    const result = sameMaterial(material, reviewRequest?.material) ? reviewRequest : null;
+    byId("analysis-ai-info").textContent = provider
+      ? `运行时会将待评内容发送至「${provider.name}」的 ${provider.model}。`
+      : "配置模型服务后可用。运行时会将待评内容发送给所选服务商。";
+    byId("analysis-ai-status").textContent = result?.status ?? "";
+    byId("analysis-ai-result").hidden = !result?.text;
+    byId("analysis-ai-content").textContent = result?.text ?? "";
+    reviewAI.disabled = !material.text;
+    setButtonText(reviewAI, result?.busy ? "取消 AI 分析" : "运行 AI 分析");
+  }
+
+  async function runAIReview() {
+    const material = analysisMaterial();
+    if (!material?.text) return;
+    if (reviewRequest?.busy) {
+      if (sameMaterial(material, reviewRequest.material)) {
+        reviewRequest.controller.abort();
+        return;
+      }
+      reviewRequest.controller.abort();
+    }
+    const provider = window.DramaProviders.active();
+    if (!(provider?.ready ?? provider?.hasKey)) {
+      window.DramaProviders.open();
+      return;
+    }
+    const prompt = window.DramaScriptReview.prompt(material);
+    if (prompt.length > 120000) {
+      byId("analysis-ai-status").textContent = "正文超出单次 AI 分析的长度，请拆分到较短的剧本段落后重试。";
+      return;
+    }
+    const request = {
+      material, controller: new AbortController(), busy: true,
+      status: `${provider.name} 正在分析剧本…`,
+    };
+    reviewRequest = request;
+    renderAIReview(material);
+    try {
+      request.text = await window.DramaProviders.complete(prompt, { signal: request.controller.signal, maxTokens: 3500 });
+      request.status = `分析完成 · ${provider.name} · ${provider.model}`;
+    } catch (error) {
+      request.status = request.controller.signal.aborted ? "已取消 AI 分析。" : error.message;
+    } finally {
+      request.busy = false;
+      if (reviewRequest === request && currentView === "analysis") renderAnalysis();
+    }
+  }
+
+  async function generateWithAI() {
+    if (draftRequest) {
+      draftRequest.abort();
+      return;
+    }
+    const project = activeProject();
+    if (!project) return;
+    const provider = window.DramaProviders.active();
+    if (!(provider?.ready ?? provider?.hasKey)) {
+      window.DramaProviders.open();
+      return;
+    }
+    const { stageIndex, episodeNumber } = project;
+    const originalText = getCurrentText(project);
+    const prompt = window.DramaPrompts.stage(project, stageIndex, episodeNumber);
+    if (prompt.length > 120000) {
+      toast("项目资料超出单次请求长度，请精简当前草稿或前序材料。");
+      return;
+    }
+    if (originalText.trim() && !window.confirm("生成成功后会替换当前草稿。继续生成？")) return;
+    const controller = new AbortController();
+    draftRequest = controller;
+    setButtonText(stageAI, "取消生成");
+    toast(`正在请求 ${provider.name} 生成草稿…`);
+    try {
+      const text = await window.DramaProviders.complete(prompt, { signal: controller.signal, maxTokens: stageIndex === 3 ? 8192 : 4000 });
+      if (controller.signal.aborted) return;
+      if (currentView !== "studio" || activeProject() !== project || project.stageIndex !== stageIndex
+        || (stageIndex === scriptStage && project.episodeNumber !== episodeNumber) || getCurrentText(project) !== originalText) {
+        toast("创作内容在生成时发生变化，请在当前阶段重新生成。");
+        return;
+      }
+      editor.value = text;
+      storeCurrentText(project, text);
+      renderStageTabs(project);
+      toast("AI 草稿已写入，可继续编辑");
+    } catch (error) {
+      toast(controller.signal.aborted ? "已取消 AI 生成。" : error.message);
+    } finally {
+      draftRequest = null;
+      setButtonText(stageAI, "用 AI 生成");
+    }
   }
 
   async function copyText(value, label, container, field) {
@@ -647,6 +846,7 @@
   episodePicker.addEventListener("change", () => {
     const project = activeProject();
     if (!project) return;
+    draftRequest?.abort();
     project.episodeNumber = Number(episodePicker.value);
     editor.value = getCurrentText(project);
     saveStorage();
@@ -662,6 +862,7 @@
     renderStageTabs(project);
     toast("草稿已生成，可继续修改");
   });
+  stageAI.addEventListener("click", generateWithAI);
   stageCopy.addEventListener("click", copyCurrentStage);
   byId("stage-prompt")?.addEventListener("click", () => {
     const project = activeProject();
@@ -673,8 +874,36 @@
   byId("stage-next").addEventListener("click", () => {
     const project = activeProject();
     if (!project) return;
-    if (project.stageIndex === scriptStage) showView("analysis");
-    else selectStage(project, project.stageIndex + 1);
+    if (project.stageIndex !== scriptStage) {
+      selectStage(project, project.stageIndex + 1);
+      return;
+    }
+    analysisSource = "project";
+    showView("analysis");
+  });
+
+  scriptFile.accept = window.DramaImport.supported;
+  byId("upload-formats").textContent = "支持 TXT、Markdown、DOCX，单文件不超过 8 MB。也可以粘贴正文。";
+  scriptFile.addEventListener("change", readScriptFile);
+  uploadName.addEventListener("input", resetUploadReport);
+  uploadText.addEventListener("input", resetUploadReport);
+  byId("upload-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    evaluateUpload();
+  });
+  byId("upload-clear").addEventListener("click", () => {
+    byId("upload-form").reset();
+    resetUploadReport();
+    uploadText.focus();
+  });
+  reviewAI.addEventListener("click", runAIReview);
+  byId("analysis-ai-copy").addEventListener("click", () => {
+    if (reviewRequest?.text) copyText(reviewRequest.text, "AI 分析", reviewAI.closest(".ai-review"));
+  });
+  document.addEventListener("drama-provider-change", () => {
+    const project = activeProject();
+    if (currentView === "studio" && project) renderEditorStatus(project);
+    if (currentView === "analysis") renderAnalysis();
   });
 
   document.addEventListener("click", (event) => {
@@ -682,6 +911,8 @@
     if (!control) return;
     if (control.hasAttribute("data-new-project")) {
       startIdea();
+    } else if (control.dataset.analysisSource) {
+      setAnalysisSource(control.dataset.analysisSource);
     } else if (control.dataset.view) {
       showView(control.dataset.view);
     } else if (control.hasAttribute("data-method")) {
