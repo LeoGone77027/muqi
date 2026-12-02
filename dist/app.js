@@ -9,6 +9,7 @@
   const scriptStage = stages.length - 1;
   const views = {
     topics: "选题发现",
+    rankings: "爆款榜单",
     ideas: "灵感工坊",
     studio: "剧本创作",
     analysis: "爆款分析",
@@ -171,6 +172,7 @@
     if (view === "studio") renderStudio();
     if (view === "analysis") renderAnalysis();
     renderProjects();
+    if (view !== previousView) document.dispatchEvent(new CustomEvent("drama-view-change", { detail: { view } }));
     if (view !== previousView) {
       window.scrollTo(0, 0);
       if (focusLeavesPanel) {
@@ -735,26 +737,62 @@
     const start = byId("trend-start");
     const end = byId("trend-end");
     const goal = byId("trend-goal");
-    const now = new Date();
-    const localDate = (date) => [
-      date.getFullYear(),
-      String(date.getMonth() + 1).padStart(2, "0"),
-      String(date.getDate()).padStart(2, "0"),
-    ].join("-");
-    start.value = localDate(new Date(now.getFullYear(), now.getMonth() - 2, 1));
-    end.value = localDate(new Date(now.getFullYear(), now.getMonth(), 0));
-    for (const field of [start, end]) {
-      field.addEventListener("input", () => end.setCustomValidity(""));
+    const range = byId("trend-range");
+    const previewField = byId("trend-preview-field");
+    const preview = byId("trend-preview");
+    const copy = byId("trend-copy");
+    const viewRankings = byId("trend-open-rankings");
+    const copyStatus = form.querySelector(".copy-status");
+    const today = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(new Date());
+    const year = Number(today.find((part) => part.type === "year").value);
+    const month = Number(today.find((part) => part.type === "month").value);
+    const currentDay = today.find((part) => part.type === "day").value;
+    const currentDate = `${year}-${String(month).padStart(2, "0")}-${currentDay}`;
+    start.value = new Date(Date.UTC(year, month - 3, 1)).toISOString().slice(0, 10);
+    end.value = new Date(Date.UTC(year, month - 1, 0)).toISOString().slice(0, 10);
+
+    function updatePreview() {
+      const startValid = Number.isFinite(start.valueAsNumber);
+      const endValid = Number.isFinite(end.valueAsNumber);
+      const backwards = startValid && endValid && start.valueAsNumber > end.valueAsNumber;
+      const error = !startValid || !endValid
+        ? "请选择完整的开始日期和结束日期。"
+        : backwards ? "结束日期须等于或晚于开始日期。" : "";
+      start.setAttribute("aria-invalid", String(!startValid));
+      end.setAttribute("aria-invalid", String(!endValid || backwards));
+      end.setCustomValidity(backwards ? error : "");
+      range.textContent = error || `调研区间 ${start.value} 至 ${end.value}`;
+      copy.disabled = Boolean(error);
+      const outsideBoard = end.value < "1900-01-01" || end.value > currentDate;
+      viewRankings.disabled = Boolean(error) || outsideBoard;
+      viewRankings.title = outsideBoard && !error ? "月榜可查看 1900 年起至今天的日期。" : "";
+      previewField.hidden = Boolean(error);
+      const prompt = error ? "" : window.DramaPrompts.trend(start.value, end.value, goal.value);
+      if (preview.value !== prompt) {
+        preview.value = prompt;
+        preview.scrollTop = 0;
+        copyStatus.textContent = "";
+      }
+      return !error;
+    }
+
+    for (const field of [start, end, goal]) {
+      field.addEventListener("input", updatePreview);
+      field.addEventListener("change", updatePreview);
     }
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (start.value > end.value) {
-        end.setCustomValidity("结束日期须等于或晚于开始日期");
-        end.reportValidity();
-        return;
-      }
-      copyText(window.DramaPrompts.trend(start.value, end.value, goal.value), "调研提示词", form);
+      if (updatePreview()) copyText(preview.value, "调研提示词", form, preview);
     });
+    viewRankings.addEventListener("click", () => {
+      if (!updatePreview() || viewRankings.disabled) return;
+      document.dispatchEvent(new CustomEvent("drama-ranking-date", { detail: { date: end.value } }));
+      methodDialog.close();
+      showView("rankings");
+    });
+    updatePreview();
   }
 
   function exportMarkdown(project) {
@@ -939,5 +977,5 @@
   renderAngles();
   updateIdeaRisk();
   renderMethod();
-  showView("topics");
+  showView(location.hash === "#rankings" ? "rankings" : "topics");
 })();

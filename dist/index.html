@@ -13,6 +13,8 @@
   <script src="providers.js" defer></script>
   <script src="script-import.js" defer></script>
   <script src="script-review.js" defer></script>
+  <script src="ranking-api.js" defer></script>
+  <script src="ranking.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -29,6 +31,9 @@
     <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
     <symbol id="i-connection" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.1M7 17h.1M11 7h6m-6 10h6"/></symbol>
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-4 4 4-4 4 4M5 16v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></symbol>
+    <symbol id="i-rank" viewBox="0 0 24 24"><rect x="3" y="12" width="5" height="8" rx="1"/><rect x="9.5" y="5" width="5" height="15" rx="1"/><rect x="16" y="9" width="5" height="11" rx="1"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M5.5 8a7 7 0 0 1 11.8-2L20 9M4 15l2.7 3a7 7 0 0 0 11.8-2"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.6" cy="10.6" r="5.7"/><path d="m15 15 4 4"/></symbol>
   </svg>
   <div class="shell">
     <aside class="sidebar" aria-label="工作台导航">
@@ -40,6 +45,7 @@
         <p class="nav-heading">工作台</p>
         <nav class="nav-list" aria-label="创作模块">
           <button type="button" class="nav-item is-active" data-view="topics" aria-current="page"><svg class="icon"><use href="#i-compass"/></svg><span>选题发现</span></button>
+          <button type="button" class="nav-item" data-view="rankings"><svg class="icon"><use href="#i-rank"/></svg><span>爆款榜单</span></button>
           <button type="button" class="nav-item" data-view="ideas"><svg class="icon"><use href="#i-spark"/></svg><span>灵感工坊</span></button>
           <button type="button" class="nav-item" data-view="studio"><svg class="icon"><use href="#i-write"/></svg><span>剧本创作</span></button>
           <button type="button" class="nav-item" data-view="analysis"><svg class="icon"><use href="#i-chart"/></svg><span>爆款分析</span></button>
@@ -77,6 +83,56 @@
             <div id="topic-filters" class="filters" aria-label="筛选选题"></div>
             <div id="topic-grid" class="topic-grid"></div>
           </section>
+        </section>
+
+        <section data-panel="rankings" class="inner-panel ranking-panel" aria-labelledby="rankings-title" hidden>
+          <div class="inner-heading ranking-heading">
+            <div><h1 id="rankings-title">爆款榜单</h1><p>按平台追踪本周、本月及历史短剧排名。</p></div>
+            <button type="button" class="btn btn-outline" data-ranking-settings><svg class="icon"><use href="#i-connection"/></svg>数据接口</button>
+          </div>
+          <div class="ranking-market-bar">
+            <div id="ranking-regions" class="ranking-regions" aria-label="榜单市场">
+              <button type="button" class="filter is-active" data-ranking-region="domestic" aria-pressed="true">国内短剧</button>
+              <button type="button" class="filter" data-ranking-region="overseas" aria-pressed="false">海外短剧</button>
+            </div>
+            <div class="ranking-fetch-actions">
+              <label class="rank-monitor-label"><input id="ranking-monitor" type="checkbox">自动刷新</label>
+              <label class="rank-interval-label"><span class="sr-only">自动刷新频率</span><select id="ranking-interval"><option value="60">每 1 分钟</option><option value="300" selected>每 5 分钟</option><option value="900">每 15 分钟</option></select></label>
+              <button id="ranking-refresh" type="button" class="btn btn-subtle"><svg class="icon"><use href="#i-refresh"/></svg>立即刷新</button>
+            </div>
+          </div>
+          <div class="panel ranking-board">
+            <div id="ranking-platforms" class="ranking-platforms" aria-label="榜单平台"></div>
+            <div class="ranking-controls">
+              <div class="rank-period-group">
+                <div id="ranking-periods" class="filters" aria-label="榜单周期">
+                  <button type="button" class="filter is-active" data-ranking-period="week" aria-pressed="true">周榜</button>
+                  <button type="button" class="filter" data-ranking-period="month" aria-pressed="false">月榜</button>
+                </div>
+                <label class="rank-date-label"><span class="sr-only">选择榜单日期</span><input id="ranking-date" type="date" min="1900-01-01"></label>
+                <button id="ranking-current" type="button" class="btn btn-subtle">回到本期</button>
+                <span id="ranking-range" class="ranking-range" aria-live="polite"></span>
+              </div>
+              <div class="rank-search-group">
+                <label class="rank-search"><svg class="icon"><use href="#i-search"/></svg><span class="sr-only">搜索剧名或题材</span><input id="ranking-search" type="search" placeholder="搜索剧名或题材"></label>
+                <label class="rank-genre"><span class="sr-only">筛选题材</span><select id="ranking-genre"><option value="">全部题材</option></select></label>
+              </div>
+            </div>
+            <div class="ranking-provenance">
+              <div class="ranking-source"><span id="ranking-source-label">未配置数据接口</span><a id="ranking-source-link" target="_blank" rel="noopener noreferrer" hidden>来源链接</a></div>
+              <span id="ranking-updated"></span>
+            </div>
+            <p id="ranking-status" class="ranking-status" role="status" aria-live="polite"></p>
+            <div id="ranking-empty" class="ranking-empty">
+              <span class="empty-icon"><svg class="icon"><use href="#i-rank"/></svg></span>
+              <h2 id="ranking-empty-title">连接榜单数据</h2>
+              <p id="ranking-empty-text">配置短剧榜单数据接口后，即可获取所选平台的排名和指标。</p>
+            </div>
+            <div id="ranking-table" class="ranking-table" hidden>
+              <div class="ranking-table-head" aria-hidden="true"><span>排名</span><span>短剧</span><span>平台</span><span>榜单指标</span><span>来源</span></div>
+              <ol id="ranking-list" class="ranking-list" aria-label="短剧排名"></ol>
+            </div>
+          </div>
         </section>
 
         <section data-panel="ideas" class="inner-panel" aria-labelledby="ideas-title" hidden>
@@ -177,6 +233,45 @@
     </main>
   </div>
 
+  <dialog id="ranking-settings" class="ranking-settings" aria-labelledby="ranking-settings-title">
+    <div class="dialog-header">
+      <div><h2 id="ranking-settings-title">榜单数据接口</h2><p>连接有权使用的榜单数据源。接口决定可查询的平台、历史范围和指标口径。</p></div>
+      <button type="button" class="icon-button" data-ranking-close aria-label="关闭榜单数据接口"><svg class="icon"><use href="#i-close"/></svg></button>
+    </div>
+    <form id="ranking-settings-form" autocomplete="off">
+      <div class="form-fields rank-config-fields">
+        <label class="field wide">适用平台<select id="ranking-config-scope"><option value="global">默认接口 · 全部平台</option><option value="platform">当前平台的专用接口</option></select></label>
+        <label class="field wide">数据源名称<input id="ranking-config-name" required maxlength="80" placeholder="例如工作室的榜单数据源"></label>
+        <label class="field wide">API 地址<input id="ranking-endpoint" type="text" inputmode="url" required maxlength="1200" spellcheck="false" placeholder="https://data.example.com/rankings?platform={platform}&amp;start={start}&amp;end={end}"></label>
+        <label class="field">请求方式<select id="ranking-method"><option value="GET">GET</option><option value="POST">POST（JSON）</option></select></label>
+        <label class="field">认证方式<select id="ranking-auth-mode"><option value="none">无认证</option><option value="bearer">Bearer Token</option><option value="api-key">API Key 请求头</option></select></label>
+        <label class="field wide" hidden>密钥请求头<input id="ranking-auth-header" maxlength="64" spellcheck="false" placeholder="X-API-Key"></label>
+        <label class="field wide">访问密钥<input id="ranking-secret" type="password" maxlength="2048" autocomplete="new-password" spellcheck="false" placeholder="认证方式需要时填写"></label>
+      </div>
+      <details class="rank-adapter">
+        <summary>接口格式和字段映射</summary>
+        <p>地址可使用 <code>{region}</code>、<code>{platform}</code>、<code>{period}</code>、<code>{start}</code>、<code>{end}</code>。GET 地址里未使用变量时，会附加这五项查询参数。POST 会以 JSON 发送这五项。</p>
+        <div class="form-fields rank-config-fields">
+          <label class="field wide">榜单数组路径<input id="ranking-items-path" maxlength="160" spellcheck="false" placeholder="例如 data.items。标准格式可以留空"></label>
+          <label class="field wide">字段映射（JSON）<textarea id="ranking-field-map" rows="3" maxlength="2000" spellcheck="false" placeholder='{"title":"drama.name","rank":"position","metricValue":"heat","metricLabel":"metric_name"}'></textarea></label>
+        </div>
+        <p>标准返回示例</p>
+        <pre><code>{
+  "items": [{"rank": 1, "title": "剧名", "metricValue": 42,
+    "metricLabel": "热度", "tags": ["悬疑"]}],
+  "updatedAt": "2026-11-30T12:00:00+08:00"
+}</code></pre>
+      </details>
+      <p class="muted-text">接口需允许浏览器跨域访问。密钥只保留在当前页面，请通过认证字段填写。</p>
+      <p id="ranking-settings-status" class="provider-status" role="status" aria-live="polite"></p>
+      <div class="provider-actions rank-settings-actions">
+        <button id="ranking-clear-settings" type="button" class="btn btn-subtle">移除配置</button>
+        <button id="ranking-test-settings" type="button" class="btn btn-outline">测试数据</button>
+        <button type="submit" class="btn btn-accent">保存并启用</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="providers-dialog" class="providers-dialog" aria-labelledby="providers-title">
     <div class="dialog-header">
       <div><h2 id="providers-title">模型服务</h2><p>选择服务商，配置模型与 API 密钥。</p></div>
@@ -212,14 +307,20 @@
 
   <dialog id="method-dialog" aria-labelledby="method-title">
     <div class="dialog-header"><h2 id="method-title">选题方法与来源</h2><button type="button" class="icon-button" data-close-method aria-label="关闭"><svg class="icon"><use href="#i-close"/></svg></button></div>
-    <form id="trend-form" class="trend-form" aria-labelledby="trend-title">
-      <h3 id="trend-title">生成趋势调研提示词</h3>
+    <form id="trend-form" class="trend-form" aria-labelledby="trend-title" novalidate>
+      <h3 id="trend-title">趋势调研提示词</h3>
       <div class="form-fields">
-        <label class="field">开始日期<input id="trend-start" type="date" required></label>
-        <label class="field">结束日期<input id="trend-end" type="date" required></label>
+        <label class="field">开始日期<input id="trend-start" type="date" aria-describedby="trend-range" required></label>
+        <label class="field">结束日期<input id="trend-end" type="date" aria-describedby="trend-range" required></label>
         <label class="field wide">创作目标<select id="trend-goal"><option>低成本试拍</option><option>快速涨粉</option><option>孵化长期 IP</option><option>机构商业化</option></select></label>
+        <p id="trend-range" class="field wide" role="status"></p>
+        <label id="trend-preview-field" class="field wide" hidden>提示词预览<textarea id="trend-preview" rows="6" readonly></textarea></label>
       </div>
-      <button type="submit" class="btn btn-outline"><svg class="icon"><use href="#i-copy"/></svg>复制调研提示词</button>
+      <div class="toolbar">
+        <button id="trend-copy" type="submit" class="btn btn-outline" disabled><svg class="icon"><use href="#i-copy"/></svg>复制调研提示词</button>
+        <button id="trend-open-rankings" type="button" class="btn btn-subtle" disabled><svg class="icon"><use href="#i-rank"/></svg>查看结束日所在月榜</button>
+      </div>
+      <p class="muted-text copy-status" role="status"></p>
     </form>
     <div id="method-content"></div>
   </dialog>
